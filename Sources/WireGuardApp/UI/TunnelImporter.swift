@@ -31,7 +31,7 @@ class TunnelImporter {
                 DispatchQueue.global(qos: .userInitiated).async {
                     let fileContents: String
                     do {
-                        fileContents = try String(contentsOf: url)
+                        fileContents = try String(contentsOf: url, encoding: .utf8)
                     } catch let error {
                         DispatchQueue.main.async {
                             if let cocoaError = error as? CocoaError, cocoaError.isFileError {

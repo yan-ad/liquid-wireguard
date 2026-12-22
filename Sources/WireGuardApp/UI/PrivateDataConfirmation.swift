@@ -25,7 +25,7 @@ class PrivateDataConfirmation {
             DispatchQueue.main.async {
                 #if os(macOS)
                 if !NSApp.isActive {
-                    NSApp.activate(ignoringOtherApps: true)
+                    NSApp.activate()
                 }
                 #endif
                 if success {

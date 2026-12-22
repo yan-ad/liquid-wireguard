@@ -1,4 +1,4 @@
-// swift-tools-version:5.3
+// swift-tools-version:6.4
 // The swift-tools-version declares the minimum version of Swift required to build this package.
 
 import PackageDescription
@@ -6,7 +6,7 @@ import PackageDescription
 let package = Package(
     name: "WireGuardKit",
     platforms: [
-        .macOS(.v12),
+        .macOS(.v27),
         .iOS(.v15)
     ],
     products: [
@@ -16,7 +16,8 @@ let package = Package(
     targets: [
         .target(
             name: "WireGuardKit",
-            dependencies: ["WireGuardKitGo", "WireGuardKitC"]
+            dependencies: ["WireGuardKitGo", "WireGuardKitC"],
+            swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .target(
             name: "WireGuardKitC",
