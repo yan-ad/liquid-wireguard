@@ -12,11 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var appModel: WireGuardAppModel { WireGuardAppModel.shared }
     var openManageTunnelsWindow: (() -> Void)?
 
-    private var onAppDeactivation: (() -> Void)?
-
     func applicationWillFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
-        NSApp.setActivationPolicy(.prohibited)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -44,6 +41,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             presentManageTunnelsWindow()
         }
         return true
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        presentManageTunnelsWindow { [weak self] _ in
+            self?.appModel.importFiles(urls: urls)
+        }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -85,15 +88,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
-    func applicationDidResignActive(_ notification: Notification) {
-        onAppDeactivation?()
-        onAppDeactivation = nil
-    }
-
     func manageTunnelsWindow() -> NSWindow? {
         return NSApp.windows.first { window in
-            window.identifier?.rawValue == WireGuardWindowID.manageTunnels ||
-            window.title == tr("macWindowTitleManageTunnels")
+            if let rawID = window.identifier?.rawValue,
+               rawID == WireGuardWindowID.manageTunnels || rawID.hasPrefix(WireGuardWindowID.manageTunnels) {
+                return true
+            }
+            return window.title == tr("macWindowTitleManageTunnels")
+        } ?? NSApp.windows.first { window in
+            !(window is NSPanel) && window.styleMask.contains(.titled) && window.canBecomeMain
+        }
+    }
+
+    func bringManageTunnelsWindowToFront() {
+        setDockIconAndMainMenuVisibility(isVisible: true) { [weak self] in
+            guard let self = self else { return }
+            NSRunningApplication.current.activate(options: [.activateAllWindows])
+            NSApp.activate()
+            if let window = self.manageTunnelsWindow() ?? NSApp.keyWindow ?? NSApp.mainWindow {
+                window.orderFrontRegardless()
+                window.makeKeyAndOrderFront(self)
+            }
         }
     }
 
@@ -102,38 +117,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self = self else { return }
             self.openManageTunnelsWindow?()
             DispatchQueue.main.async {
-                let window = self.manageTunnelsWindow() ?? NSApp.keyWindow ?? NSApp.mainWindow
-                window?.makeKeyAndOrderFront(self)
+                NSRunningApplication.current.activate(options: [.activateAllWindows])
                 NSApp.activate()
+                let window = self.manageTunnelsWindow() ?? NSApp.keyWindow ?? NSApp.mainWindow
+                window?.orderFrontRegardless()
+                window?.makeKeyAndOrderFront(self)
                 completion?(window)
             }
         }
     }
 
     func setDockIconAndMainMenuVisibility(isVisible: Bool, completion: (() -> Void)? = nil) {
-        let currentActivationPolicy = NSApp.activationPolicy()
         let newActivationPolicy: NSApplication.ActivationPolicy = isVisible ? .regular : .accessory
-        guard currentActivationPolicy != newActivationPolicy else {
-            if newActivationPolicy == .regular {
-                NSApp.activate()
-            }
-            completion?()
-            return
-        }
-        if newActivationPolicy == .regular && NSApp.isActive {
-            onAppDeactivation = {
-                NSApp.setActivationPolicy(.regular)
-                NSApp.activate()
-                completion?()
-            }
-            NSApp.setActivationPolicy(.prohibited)
-        } else {
+        if NSApp.activationPolicy() != newActivationPolicy {
             NSApp.setActivationPolicy(newActivationPolicy)
-            if newActivationPolicy == .regular {
-                NSApp.activate()
-            }
-            completion?()
         }
+        if newActivationPolicy == .regular {
+            NSRunningApplication.current.activate(options: [.activateAllWindows])
+            NSApp.activate()
+        }
+        completion?()
     }
 
     func aboutClicked() {

@@ -196,6 +196,7 @@
 		A72702090000000000000009 /* MenuBarPopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A72701090000000000000009 /* MenuBarPopoverView.swift */; };
 		A727020A000000000000000A /* ManageTunnelsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A727010A000000000000000A /* ManageTunnelsView.swift */; };
 		A727020B000000000000000B /* WireGuardCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = A727010B000000000000000B /* WireGuardCommands.swift */; };
+		A727020C000000000000000C /* LegacyConfigAutoLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A727010C000000000000000C /* LegacyConfigAutoLoader.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -422,6 +423,7 @@
 		A72701090000000000000009 /* MenuBarPopoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarPopoverView.swift; sourceTree = "<group>"; };
 		A727010A000000000000000A /* ManageTunnelsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManageTunnelsView.swift; sourceTree = "<group>"; };
 		A727010B000000000000000B /* WireGuardCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WireGuardCommands.swift; sourceTree = "<group>"; };
+		A727010C000000000000000C /* LegacyConfigAutoLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegacyConfigAutoLoader.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -774,6 +776,7 @@
 			isa = PBXGroup;
 			children = (
 				A72701020000000000000002 /* WireGuardAppModel.swift */,
+				A727010C000000000000000C /* LegacyConfigAutoLoader.swift */,
 			);
 			path = Model;
 			sourceTree = "<group>";
@@ -1278,6 +1281,7 @@
 			files = (
 				A72702010000000000000001 /* WireGuardMacApp.swift in Sources */,
 				A72702020000000000000002 /* WireGuardAppModel.swift in Sources */,
+				A727020C000000000000000C /* LegacyConfigAutoLoader.swift in Sources */,
 				A72702030000000000000003 /* LiquidGlassStyles.swift in Sources */,
 				A72702040000000000000004 /* TunnelSidebarView.swift in Sources */,
 				A72702050000000000000005 /* TunnelDetailView.swift in Sources */,

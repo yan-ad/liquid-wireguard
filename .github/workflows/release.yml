@@ -1,0 +1,249 @@
+name: Release (Apple Silicon macOS 27)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version tag (e.g. v2.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release-arm64:
+    name: Build & Release macOS 27 (Apple Silicon arm64 only)
+    runs-on: macos-latest
+
+    steps:
+      - name: Enforce Apple Silicon runner (no Intel allowed)
+        run: |
+          ARCH="$(uname -m)"
+          echo "Runner architecture: ${ARCH}"
+          if [ "${ARCH}" != "arm64" ]; then
+            echo "::error::This distribution only supports Apple Silicon (arm64). Intel (${ARCH}) is not allowed."
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release version
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.version }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "Release tag: ${TAG} (version: ${VERSION})"
+
+      - name: Set up Go 1.27
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: Sources/WireGuardKitGo/go.mod
+          cache-dependency-path: Sources/WireGuardKitGo/go.sum
+
+      - name: Verify Go version and Xcode environment
+        run: |
+          go version
+          sw_vers
+          xcodebuild -version
+
+      - name: Build and verify Go 1.27 backend (arm64 only)
+        run: |
+          make -C Sources/WireGuardKitGo \
+            ARCHS=arm64 \
+            PLATFORM_NAME=macosx \
+            DEPLOYMENT_TARGET_CLANG_FLAG_NAME=mmacosx-version-min \
+            DEPLOYMENT_TARGET_CLANG_ENV_NAME=MACOSX_DEPLOYMENT_TARGET \
+            MACOSX_DEPLOYMENT_TARGET=27.0 \
+            build version-header
+
+          ARCHS_BUILT="$(lipo -archs Sources/WireGuardKitGo/out/libwg-go.a)"
+          echo "libwg-go.a architectures: ${ARCHS_BUILT}"
+          if [ "${ARCHS_BUILT}" != "arm64" ]; then
+            echo "::error::libwg-go.a must contain strictly arm64 only, got: ${ARCHS_BUILT}"
+            exit 1
+          fi
+          cat Sources/WireGuardKitGo/out/wireguard-go-version.h
+
+      - name: Configure Developer.xcconfig and signing (if secrets provided)
+        id: signing
+        env:
+          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
+          APPLE_APP_ID_MACOS: ${{ secrets.APPLE_APP_ID_MACOS }}
+          APPLE_SIGNING_CERTIFICATE_P12: ${{ secrets.APPLE_SIGNING_CERTIFICATE_P12 }}
+          APPLE_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_SIGNING_CERTIFICATE_PASSWORD }}
+          APPLE_PROVISIONING_PROFILE_APP: ${{ secrets.APPLE_PROVISIONING_PROFILE_APP }}
+          APPLE_PROVISIONING_PROFILE_NETEXT: ${{ secrets.APPLE_PROVISIONING_PROFILE_NETEXT }}
+          APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+          APPLE_NOTARY_PASSWORD: ${{ secrets.APPLE_NOTARY_PASSWORD }}
+        run: |
+          if [ -n "${APPLE_DEVELOPMENT_TEAM}" ] && [ -n "${APPLE_SIGNING_CERTIFICATE_P12}" ]; then
+            echo "signed=true" >> "${GITHUB_OUTPUT}"
+            if [ -n "${APPLE_NOTARY_APPLE_ID}" ] && [ -n "${APPLE_NOTARY_PASSWORD}" ]; then
+              echo "notarize=true" >> "${GITHUB_OUTPUT}"
+            else
+              echo "notarize=false" >> "${GITHUB_OUTPUT}"
+            fi
+            APP_ID="${APPLE_APP_ID_MACOS:-com.wireguard.macos}"
+            cat > Sources/WireGuardApp/Config/Developer.xcconfig <<EOF
+          DEVELOPMENT_TEAM = ${APPLE_DEVELOPMENT_TEAM}
+          APP_ID_IOS = ${APP_ID}.ios
+          APP_ID_MACOS = ${APP_ID}
+          EOF
+
+            KEYCHAIN_PATH="${RUNNER_TEMP}/build.keychain-db"
+            KEYCHAIN_PASS="$(uuidgen)"
+            security create-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+            security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
+            security unlock-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+
+            CERT_PATH="${RUNNER_TEMP}/certificate.p12"
+            echo "${APPLE_SIGNING_CERTIFICATE_P12}" | base64 --decode > "${CERT_PATH}"
+            security import "${CERT_PATH}" -P "${APPLE_SIGNING_CERTIFICATE_PASSWORD}" -A -t cert -f pkcs12 -k "${KEYCHAIN_PATH}"
+            security list-keychain -d user -s "${KEYCHAIN_PATH}"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+
+            mkdir -p "${HOME}/Library/MobileDevice/Provisioning Profiles"
+            if [ -n "${APPLE_PROVISIONING_PROFILE_APP}" ]; then
+              echo "${APPLE_PROVISIONING_PROFILE_APP}" | base64 --decode > "${HOME}/Library/MobileDevice/Provisioning Profiles/app.provisionprofile"
+            fi
+            if [ -n "${APPLE_PROVISIONING_PROFILE_NETEXT}" ]; then
+              echo "${APPLE_PROVISIONING_PROFILE_NETEXT}" | base64 --decode > "${HOME}/Library/MobileDevice/Provisioning Profiles/netext.provisionprofile"
+            fi
+          else
+            echo "signed=false" >> "${GITHUB_OUTPUT}"
+            echo "notarize=false" >> "${GITHUB_OUTPUT}"
+            cat > Sources/WireGuardApp/Config/Developer.xcconfig <<EOF
+          DEVELOPMENT_TEAM =
+          APP_ID_IOS = com.wireguard.ios
+          APP_ID_MACOS = com.wireguard.macos
+          EOF
+          fi
+
+      - name: Build WireGuardmacOS (Apple Silicon arm64 only)
+        run: |
+          BUILD_DIR="${RUNNER_TEMP}/build"
+          SIGN_FLAGS=()
+          if [ "${{ steps.signing.outputs.signed }}" != "true" ]; then
+            SIGN_FLAGS=(
+              CODE_SIGN_IDENTITY="-"
+              CODE_SIGNING_REQUIRED=NO
+              CODE_SIGNING_ALLOWED=YES
+              DEVELOPMENT_TEAM=""
+            )
+          fi
+
+          xcodebuild \
+            -project WireGuard.xcodeproj \
+            -target WireGuardmacOS \
+            -configuration Release \
+            -destination 'platform=macOS,arch=arm64' \
+            CONFIGURATION_BUILD_DIR="${BUILD_DIR}" \
+            ARCHS=arm64 \
+            VALID_ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            EXCLUDED_ARCHS=x86_64 \
+            MACOSX_DEPLOYMENT_TARGET=27.0 \
+            "${SIGN_FLAGS[@]}" \
+            build
+
+      - name: Audit built app binaries (strictly arm64, reject x86_64)
+        run: |
+          APP_PATH="${RUNNER_TEMP}/build/WireGuard.app"
+          test -d "${APP_PATH}"
+
+          check_arm64_only() {
+            local bin="$1"
+            if [ ! -f "${bin}" ]; then
+              echo "::error::Expected binary not found: ${bin}"
+              exit 1
+            fi
+            local archs
+            archs="$(lipo -archs "${bin}")"
+            echo "Verified ${bin}: ${archs}"
+            if [ "${archs}" != "arm64" ]; then
+              echo "::error::Binary ${bin} must be Apple Silicon (arm64) only; Intel x86_64 is not allowed (got: ${archs})"
+              exit 1
+            fi
+          }
+
+          check_arm64_only "${APP_PATH}/Contents/MacOS/WireGuard"
+          if [ -f "${APP_PATH}/Contents/PlugIns/WireGuardNetworkExtension.appex/Contents/MacOS/WireGuardNetworkExtension" ]; then
+            check_arm64_only "${APP_PATH}/Contents/PlugIns/WireGuardNetworkExtension.appex/Contents/MacOS/WireGuardNetworkExtension"
+          fi
+
+          codesign --verify --deep --strict --verbose=2 "${APP_PATH}"
+
+      - name: Package Apple Silicon DMG, ZIP, and checksums
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          APP_PATH="${RUNNER_TEMP}/build/WireGuard.app"
+          DIST_DIR="${RUNNER_TEMP}/dist"
+          DMG_STAGE="${RUNNER_TEMP}/dmg-stage"
+
+          mkdir -p "${DIST_DIR}" "${DMG_STAGE}"
+          cp -R "${APP_PATH}" "${DMG_STAGE}/WireGuard.app"
+          ln -s /Applications "${DMG_STAGE}/Applications"
+
+          DMG_NAME="LiquidWireGuard-${VERSION}-macos27-arm64.dmg"
+          ZIP_NAME="LiquidWireGuard-${VERSION}-macos27-arm64.zip"
+
+          hdiutil create \
+            -volname "Liquid WireGuard ${VERSION}" \
+            -srcfolder "${DMG_STAGE}" \
+            -ov -format UDZO \
+            "${DIST_DIR}/${DMG_NAME}"
+
+          ditto -c -k --sequesterRsrc --keepParent \
+            "${APP_PATH}" \
+            "${DIST_DIR}/${ZIP_NAME}"
+
+          (cd "${DIST_DIR}" && shasum -a 256 "${DMG_NAME}" "${ZIP_NAME}" > SHA256SUMS.txt)
+          cat "${DIST_DIR}/SHA256SUMS.txt"
+
+      - name: Notarize DMG (when Apple notarization secrets are configured)
+        if: steps.signing.outputs.notarize == 'true'
+        env:
+          APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+          APPLE_NOTARY_PASSWORD: ${{ secrets.APPLE_NOTARY_PASSWORD }}
+          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
+        run: |
+          DMG_PATH="${RUNNER_TEMP}/dist/LiquidWireGuard-${{ steps.meta.outputs.version }}-macos27-arm64.dmg"
+          xcrun notarytool submit "${DMG_PATH}" \
+            --apple-id "${APPLE_NOTARY_APPLE_ID}" \
+            --password "${APPLE_NOTARY_PASSWORD}" \
+            --team-id "${APPLE_DEVELOPMENT_TEAM}" \
+            --wait
+          xcrun stapler staple "${DMG_PATH}"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Liquid WireGuard ${{ steps.meta.outputs.tag }} (macOS 27 · Apple Silicon)
+          generate_release_notes: true
+          body: |
+            ## Liquid WireGuard ${{ steps.meta.outputs.tag }}
+
+            Modern **macOS 27+ SwiftUI + Liquid Glass** port of [WireGuard for Apple](https://git.zx2c4.com/wireguard-apple) with a **Go 1.27** backend.
+
+            ### System Requirements
+            - **macOS 27.0 or later**
+            - **Apple Silicon Mac (`arm64`) only** — Intel (`x86_64`) Macs are not supported
+
+            ### Attribution
+            This is an unofficial community fork built with deep respect for Jason A. Donenfeld and WireGuard LLC. Not affiliated with or endorsed by WireGuard LLC.
+          files: |
+            ${{ runner.temp }}/dist/LiquidWireGuard-${{ steps.meta.outputs.version }}-macos27-arm64.dmg
+            ${{ runner.temp }}/dist/LiquidWireGuard-${{ steps.meta.outputs.version }}-macos27-arm64.zip
+            ${{ runner.temp }}/dist/SHA256SUMS.txt

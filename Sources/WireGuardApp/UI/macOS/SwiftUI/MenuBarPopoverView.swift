@@ -125,6 +125,15 @@ struct MenuBarPopoverView: View {
                     }
                     .buttonStyle(.glass)
                     .help(tr("macMenuImportTunnels"))
+
+                    Button {
+                        openMainWindow()
+                        appModel.showLogViewer()
+                    } label: {
+                        Image(systemName: "text.alignleft")
+                    }
+                    .buttonStyle(.glass)
+                    .help(tr("macMenuViewLog"))
                 }
             }
 
@@ -165,43 +174,55 @@ private struct MenuBarTunnelRow: View {
     @State private var isHovered = false
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                if snapshot.isTransitional {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .frame(width: 15, height: 15)
-                } else {
-                    TunnelStatusDot(snapshot: snapshot, size: 8)
+        HStack(spacing: 10) {
+            if snapshot.isTransitional {
+                ProgressView()
+                    .controlSize(.mini)
+                    .frame(width: 15, height: 15)
+            } else {
+                TunnelStatusDot(snapshot: snapshot, size: 8)
+            }
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(snapshot.name)
+                    .font(.subheadline.weight(snapshot.status == .active ? .semibold : .regular))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                if snapshot.isActivateOnDemandEnabled {
+                    Text(tr("tunnelListCaptionOnDemand"))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
+            }
 
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(snapshot.name)
-                        .font(.subheadline.weight(snapshot.status == .active ? .semibold : .regular))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
+            Spacer(minLength: 4)
 
-                    if snapshot.isActivateOnDemandEnabled {
-                        Text(tr("tunnelListCaptionOnDemand"))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+            Toggle("", isOn: Binding(
+                get: { snapshot.isSwitchOn },
+                set: { newValue in
+                    if newValue != snapshot.isSwitchOn {
+                        action()
                     }
                 }
-
-                Spacer(minLength: 4)
-
-                Image(systemName: snapshot.status == .active ? "checkmark.circle.fill" : "circle")
-                    .font(.subheadline)
-                    .foregroundStyle(snapshot.status == .active ? Color.green : Color.secondary.opacity(0.45))
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isHovered ? Color.primary.opacity(0.08) : Color.clear)
+            ))
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .disabled(!snapshot.canToggle)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isHovered ? Color.primary.opacity(0.08) : Color.clear)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if snapshot.canToggle {
+                action()
             }
         }
-        .buttonStyle(.plain)
         .onHover { hovering in
             isHovered = hovering
         }

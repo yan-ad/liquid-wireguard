@@ -151,54 +151,83 @@ struct KeyValueDetailRow: View {
     let value: String
     var isMonospaced = false
     var isCopyable = false
+    var isStacked = false
     var showDivider = true
 
     @State private var didCopy = false
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 16) {
-                Text(label)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 140, alignment: .trailing)
+            if isStacked {
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(label)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
 
-                Text(value)
-                    .font(isMonospaced ? .system(.subheadline, design: .monospaced) : .subheadline)
-                    .foregroundStyle(.primary)
-                    .textSelection(.enabled)
+                        Text(value)
+                            .font(isMonospaced ? .system(.footnote, design: .monospaced) : .subheadline)
+                            .foregroundStyle(.primary)
+                            .textSelection(.enabled)
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                    }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                if isCopyable {
-                    Button {
-                        copyToPasteboard(value)
-                        withAnimation(.snappy) {
-                            didCopy = true
-                        }
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .seconds(1.5))
-                            withAnimation(.snappy) {
-                                didCopy = false
-                            }
-                        }
-                    } label: {
-                        Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(didCopy ? .green : .secondary)
-                            .contentTransition(.symbolEffect(.replace))
-                            .frame(width: 24, height: 24)
+                    if isCopyable {
+                        copyButton
                     }
-                    .buttonStyle(.glass)
-                    .help(tr("macMenuCopy"))
                 }
+                .padding(.vertical, 7)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 16) {
+                    Text(label)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 110, alignment: .trailing)
+
+                    Text(value)
+                        .font(isMonospaced ? .system(.subheadline, design: .monospaced) : .subheadline)
+                        .foregroundStyle(.primary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if isCopyable {
+                        copyButton
+                    }
+                }
+                .padding(.vertical, 7)
             }
-            .padding(.vertical, 8)
 
             if showDivider {
                 Divider()
                     .opacity(0.5)
             }
         }
+    }
+
+    @ViewBuilder
+    private var copyButton: some View {
+        Button {
+            copyToPasteboard(value)
+            withAnimation(.snappy) {
+                didCopy = true
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.5))
+                withAnimation(.snappy) {
+                    didCopy = false
+                }
+            }
+        } label: {
+            Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(didCopy ? .green : .secondary)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 22, height: 22)
+        }
+        .buttonStyle(.glass)
+        .help(tr("macMenuCopy"))
     }
 
     private func copyToPasteboard(_ text: String) {
@@ -213,14 +242,18 @@ struct LiveMetricGlassTile: View {
     let value: String
     let systemImage: String
     let tint: Color
+    var isPlaceholder = false
 
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: systemImage)
                 .font(.body.weight(.semibold))
-                .foregroundStyle(tint)
+                .foregroundStyle(isPlaceholder ? Color.secondary.opacity(0.6) : tint)
                 .frame(width: 28, height: 28)
-                .background(tint.opacity(0.14), in: Circle())
+                .background(
+                    (isPlaceholder ? Color.secondary.opacity(0.1) : tint.opacity(0.14)),
+                    in: Circle()
+                )
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
@@ -229,6 +262,7 @@ struct LiveMetricGlassTile: View {
                     .lineLimit(1)
                 Text(value)
                     .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(isPlaceholder ? .tertiary : .primary)
                     .contentTransition(.numericText())
                     .lineLimit(1)
             }
@@ -237,5 +271,6 @@ struct LiveMetricGlassTile: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .glassEffect(.regular, in: .rect(cornerRadius: 14, style: .continuous))
+        .animation(.smooth(duration: 0.25), value: isPlaceholder)
     }
 }

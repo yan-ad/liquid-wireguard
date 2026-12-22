@@ -17,6 +17,7 @@ struct TunnelRowSnapshot: Identifiable, Equatable {
     let isActivateOnDemandEnabled: Bool
     let hasOnDemandRules: Bool
     let isTunnelAvailableToUser: Bool
+    let addressesSummary: String
     let allowedIPsSummary: String
 
     var isTransitional: Bool {
@@ -30,6 +31,18 @@ struct TunnelRowSnapshot: Identifiable, Equatable {
 
     var canToggle: Bool {
         hasOnDemandRules || status == .active || status == .inactive
+    }
+
+    var isSwitchOn: Bool {
+        if hasOnDemandRules {
+            return isActivateOnDemandEnabled
+        }
+        switch status {
+        case .active, .activating, .restarting, .reasserting:
+            return true
+        case .inactive, .deactivating, .waiting:
+            return false
+        }
     }
 
     var localizedStatusText: String {
@@ -93,6 +106,9 @@ struct TunnelRowSnapshot: Identifiable, Equatable {
         self.isActivateOnDemandEnabled = tunnel.isActivateOnDemandEnabled
         self.hasOnDemandRules = tunnel.hasOnDemandRules
         self.isTunnelAvailableToUser = tunnel.isTunnelAvailableToUser
+        self.addressesSummary = tunnel.tunnelConfiguration?.interface.addresses
+            .map { $0.stringRepresentation }
+            .joined(separator: ", ") ?? ""
         self.allowedIPsSummary = tunnel.tunnelConfiguration?.peers
             .flatMap { $0.allowedIPs }
             .map { $0.stringRepresentation }
@@ -243,6 +259,7 @@ final class WireGuardAppModel {
     var isDeletingTunnels = false
 
     private var hasStarted = false
+    private var pendingImportURLs: [URL] = []
     private var tunnelContainersByID: [ObjectIdentifier: TunnelContainer] = [:]
     private var observationTokensByID: [ObjectIdentifier: [NSKeyValueObservation]] = [:]
     private var runtimePollTask: Task<Void, Never>?
@@ -311,6 +328,21 @@ final class WireGuardAppModel {
         }
     }
 
+    var menuBarNSImage: NSImage {
+        let name = menuBarIconName
+        if let rawImage = NSImage(named: name) ?? Bundle.main.image(forResource: name),
+           let copy = rawImage.copy() as? NSImage {
+            copy.isTemplate = true
+            copy.size = NSSize(width: 18, height: 18)
+            copy.accessibilityDescription = tr("macMenuTitle")
+            return copy
+        }
+        let fallback = NSImage(systemSymbolName: menuBarSymbolName, accessibilityDescription: tr("macMenuTitle"))
+            ?? NSImage(size: NSSize(width: 18, height: 18))
+        fallback.isTemplate = true
+        return fallback
+    }
+
     func tunnel(for id: ObjectIdentifier) -> TunnelContainer? {
         tunnelContainersByID[id]
     }
@@ -343,6 +375,36 @@ final class WireGuardAppModel {
 
         syncAllTunnelsFromManager()
         selectInitialTunnelIfNeeded()
+
+        if !pendingImportURLs.isEmpty {
+            let urlsToImport = pendingImportURLs
+            pendingImportURLs = []
+            importFiles(urls: urlsToImport)
+        }
+
+        autoImportLegacyConfigsIfNeeded()
+    }
+
+    private func autoImportLegacyConfigsIfNeeded() {
+        guard tunnelsManager != nil else { return }
+        guard tunnels.isEmpty, !LegacyConfigAutoLoader.hasAttemptedAutoImport else { return }
+        LegacyConfigAutoLoader.hasAttemptedAutoImport = true
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let discovered = LegacyConfigAutoLoader.discoverLegacyConfigurations()
+            guard !discovered.isEmpty else { return }
+            wg_log(.info, message: "Auto-importing \(discovered.count) legacy WireGuard configuration(s)")
+            Task { @MainActor [weak self] in
+                guard let self = self, let manager = self.tunnelsManager else { return }
+                manager.addMultiple(tunnelConfigurations: discovered) { [weak model = self] numSucceeded, _ in
+                    Task { @MainActor [weak model] in
+                        wg_log(.info, message: "Auto-imported \(numSucceeded) of \(discovered.count) legacy WireGuard configuration(s)")
+                        model?.syncAllTunnelsFromManager()
+                        model?.selectInitialTunnelIfNeeded()
+                    }
+                }
+            }
+        }
     }
 
     func syncAllTunnelsFromManager() {
@@ -638,12 +700,16 @@ final class WireGuardAppModel {
     }
 
     func importFiles(urls: [URL]) {
-        guard let tunnelsManager = tunnelsManager, !urls.isEmpty else { return }
+        guard !urls.isEmpty else { return }
         let supportedURLs = urls.filter { url in
             let ext = url.pathExtension.lowercased()
             return ext == "conf" || ext == "zip"
         }
         guard !supportedURLs.isEmpty else { return }
+        guard let tunnelsManager = tunnelsManager else {
+            pendingImportURLs.append(contentsOf: supportedURLs)
+            return
+        }
         TunnelImporter.importFromFile(
             urls: supportedURLs,
             into: tunnelsManager,

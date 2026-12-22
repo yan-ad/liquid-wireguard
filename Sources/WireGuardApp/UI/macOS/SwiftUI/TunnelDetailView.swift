@@ -9,38 +9,69 @@ struct TunnelDetailView: View {
     let snapshot: TunnelRowSnapshot
     let detail: TunnelDetailSnapshot
 
-    @Namespace private var glassNamespace
-
     private var visualStatus: TunnelVisualStatus {
         TunnelVisualStatus(snapshot: snapshot)
     }
 
-    private var primaryButtonTint: Color {
-        if snapshot.hasOnDemandRules {
-            return snapshot.isActivateOnDemandEnabled ? .red : .accentColor
+    private var actionButtonTint: Color {
+        if snapshot.isTransitional {
+            return .orange
         }
-        return snapshot.status == .active ? .red : .accentColor
+        if snapshot.hasOnDemandRules {
+            return snapshot.isActivateOnDemandEnabled ? .red : .green
+        }
+        return snapshot.status == .active ? .red : .green
+    }
+
+    private var actionButtonSymbol: String {
+        if snapshot.hasOnDemandRules {
+            return snapshot.isActivateOnDemandEnabled ? "bolt.slash.fill" : "bolt.shield.fill"
+        }
+        return snapshot.status == .active ? "stop.fill" : "play.fill"
+    }
+
+    private var extraPeers: [TunnelDetailSnapshot.PeerSnapshot] {
+        Array(detail.peers.dropFirst())
     }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                heroHeaderCard
+            VStack(alignment: .leading, spacing: 14) {
+                fullWidthActionButton
 
-                if let rx = detail.totalRxBytes, let tx = detail.totalTxBytes {
-                    liveTelemetryStrip(rx: rx, tx: tx, handshake: detail.latestHandshake)
+                telemetryStrip
+
+                if let firstPeer = detail.peers.first {
+                    HStack(alignment: .top, spacing: 14) {
+                        interfaceCard(isStacked: true)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+                        peerCard(firstPeer, isStacked: true, includeTransferRows: false)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    interfaceCard(isStacked: false)
                 }
 
-                interfaceCard
-
-                ForEach(detail.peers) { peer in
-                    peerCard(peer)
+                if !extraPeers.isEmpty {
+                    LazyVGrid(
+                        columns: [
+                            GridItem(.flexible(), spacing: 14, alignment: .top),
+                            GridItem(.flexible(), spacing: 14, alignment: .top)
+                        ],
+                        spacing: 14
+                    ) {
+                        ForEach(extraPeers) { peer in
+                            peerCard(peer, isStacked: true, includeTransferRows: true)
+                        }
+                    }
                 }
 
                 onDemandCard
             }
-            .padding(24)
-            .frame(maxWidth: 880, alignment: .leading)
+            .padding(20)
+            .frame(maxWidth: 960, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
         .scrollEdgeEffectStyle(.soft, for: .all)
@@ -65,123 +96,79 @@ struct TunnelDetailView: View {
     }
 
     @ViewBuilder
-    private var heroHeaderCard: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .center, spacing: 14) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(visualStatus.tintColor.opacity(0.16))
-                        .frame(width: 52, height: 52)
-                    Image(systemName: visualStatus.symbolName)
-                        .font(.title2.weight(.semibold))
-                        .foregroundStyle(visualStatus.tintColor)
-                        .contentTransition(.symbolEffect(.replace))
+    private var fullWidthActionButton: some View {
+        GlassEffectContainer {
+            Button {
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                    appModel.toggleTunnel(tunnel)
                 }
-                .glassEffect(.regular.tint(visualStatus.tintColor.opacity(0.12)), in: .rect(cornerRadius: 16, style: .continuous))
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(detail.name)
-                        .font(.largeTitle.weight(.bold))
-                        .lineLimit(1)
-                        .textSelection(.enabled)
-
-                    TunnelStatusPill(snapshot: snapshot)
-                }
-
-                Spacer(minLength: 12)
-            }
-
-            GlassEffectContainer(spacing: 12) {
-                HStack(spacing: 12) {
-                    Button {
-                        appModel.toggleTunnel(tunnel)
-                    } label: {
-                        HStack(spacing: 8) {
-                            if snapshot.isTransitional {
-                                ProgressView()
-                                    .controlSize(.small)
-                            } else {
-                                Image(systemName: snapshot.status == .active ? "stop.fill" : "play.fill")
-                                    .font(.subheadline.weight(.semibold))
-                            }
-                            Text(snapshot.localizedToggleActionTitle)
-                                .font(.body.weight(.semibold))
-                        }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
+            } label: {
+                HStack(spacing: 10) {
+                    if snapshot.isTransitional {
+                        ProgressView()
+                            .controlSize(.small)
+                            .transition(.scale.combined(with: .opacity))
+                    } else {
+                        Image(systemName: actionButtonSymbol)
+                            .font(.body.weight(.semibold))
+                            .contentTransition(.symbolEffect(.replace))
                     }
-                    .buttonStyle(.glassProminent)
-                    .tint(primaryButtonTint)
-                    .controlSize(.large)
-                    .disabled(!snapshot.canToggle)
-                    .help(tr("macToolTipToggleStatus"))
-                    .glassEffectID("toggle-status", in: glassNamespace)
 
-                    Button {
-                        appModel.beginEditTunnel(tunnel)
-                    } label: {
-                        Label(tr("macButtonEdit"), systemImage: "pencil")
-                            .font(.body.weight(.medium))
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 2)
-                    }
-                    .buttonStyle(.glass)
-                    .controlSize(.large)
-                    .help(tr("macToolTipEditTunnel"))
-                    .glassEffectID("edit-tunnel", in: glassNamespace)
-
-                    Spacer(minLength: 0)
+                    Text(snapshot.localizedToggleActionTitle)
+                        .font(.headline)
+                        .contentTransition(.interpolate)
                 }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
             }
-        }
-        .padding(22)
-        .background {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(.regularMaterial)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .strokeBorder(
-                            visualStatus == .active
-                                ? Color.green.opacity(0.28)
-                                : Color.primary.opacity(0.08),
-                            lineWidth: 1
-                        )
-                }
+            .buttonStyle(.glassProminent)
+            .tint(actionButtonTint)
+            .controlSize(.large)
+            .disabled(!snapshot.canToggle)
+            .help(tr("macToolTipToggleStatus"))
+            .animation(.spring(response: 0.38, dampingFraction: 0.82), value: snapshot.status)
+            .animation(.spring(response: 0.38, dampingFraction: 0.82), value: snapshot.isActivateOnDemandEnabled)
         }
     }
 
     @ViewBuilder
-    private func liveTelemetryStrip(rx: String, tx: String, handshake: String?) -> some View {
+    private var telemetryStrip: some View {
+        let isActiveMetrics = snapshot.status == .active
+        let rxValue = isActiveMetrics ? (detail.totalRxBytes ?? "0 B") : "—"
+        let txValue = isActiveMetrics ? (detail.totalTxBytes ?? "0 B") : "—"
+        let handshakeValue = isActiveMetrics ? (detail.latestHandshake ?? "—") : "—"
+
         GlassEffectContainer(spacing: 12) {
             HStack(spacing: 12) {
                 LiveMetricGlassTile(
                     title: tr("tunnelPeerRxBytes"),
-                    value: rx,
+                    value: rxValue,
                     systemImage: "arrow.down.circle.fill",
-                    tint: .blue
+                    tint: .blue,
+                    isPlaceholder: !isActiveMetrics
                 )
 
                 LiveMetricGlassTile(
                     title: tr("tunnelPeerTxBytes"),
-                    value: tx,
+                    value: txValue,
                     systemImage: "arrow.up.circle.fill",
-                    tint: .purple
+                    tint: .purple,
+                    isPlaceholder: !isActiveMetrics
                 )
 
-                if let handshake = handshake {
-                    LiveMetricGlassTile(
-                        title: tr("tunnelPeerLastHandshakeTime"),
-                        value: handshake,
-                        systemImage: "clock.arrow.circlepath",
-                        tint: .green
-                    )
-                }
+                LiveMetricGlassTile(
+                    title: tr("tunnelPeerLastHandshakeTime"),
+                    value: handshakeValue,
+                    systemImage: "clock.arrow.circlepath",
+                    tint: .green,
+                    isPlaceholder: !isActiveMetrics
+                )
             }
         }
     }
 
     @ViewBuilder
-    private var interfaceCard: some View {
+    private func interfaceCard(isStacked: Bool) -> some View {
         let rows = interfaceRows()
         DetailSectionCard(
             title: tr("tunnelSectionTitleInterface"),
@@ -193,9 +180,11 @@ struct TunnelDetailView: View {
                     value: row.value,
                     isMonospaced: row.isMonospaced,
                     isCopyable: row.isCopyable,
+                    isStacked: isStacked,
                     showDivider: index < rows.count - 1
                 )
             }
+            Spacer(minLength: 0)
         }
     }
 
@@ -220,8 +209,8 @@ struct TunnelDetailView: View {
     }
 
     @ViewBuilder
-    private func peerCard(_ peer: TunnelDetailSnapshot.PeerSnapshot) -> some View {
-        let rows = peerRows(for: peer)
+    private func peerCard(_ peer: TunnelDetailSnapshot.PeerSnapshot, isStacked: Bool, includeTransferRows: Bool) -> some View {
+        let rows = peerRows(for: peer, includeTransferRows: includeTransferRows)
         let title = detail.peers.count > 1
             ? "\(tr("tunnelSectionTitlePeer")) \(peer.index + 1)"
             : tr("tunnelSectionTitlePeer")
@@ -245,19 +234,18 @@ struct TunnelDetailView: View {
                     value: row.value,
                     isMonospaced: row.isMonospaced,
                     isCopyable: row.isCopyable,
+                    isStacked: isStacked,
                     showDivider: index < rows.count - 1
                 )
             }
+            Spacer(minLength: 0)
         }
     }
 
-    private func peerRows(for peer: TunnelDetailSnapshot.PeerSnapshot) -> [(label: String, value: String, isMonospaced: Bool, isCopyable: Bool)] {
+    private func peerRows(for peer: TunnelDetailSnapshot.PeerSnapshot, includeTransferRows: Bool) -> [(label: String, value: String, isMonospaced: Bool, isCopyable: Bool)] {
         var rows: [(String, String, Bool, Bool)] = []
         if !peer.publicKey.isEmpty {
             rows.append((tr("tunnelPeerPublicKey"), peer.publicKey, true, true))
-        }
-        if peer.hasPresharedKey {
-            rows.append((tr("tunnelPeerPreSharedKey"), tr("tunnelPeerPresharedKeyEnabled"), false, false))
         }
         if !peer.endpoint.isEmpty {
             rows.append((tr("tunnelPeerEndpoint"), peer.endpoint, true, true))
@@ -268,14 +256,16 @@ struct TunnelDetailView: View {
         if !peer.persistentKeepalive.isEmpty {
             rows.append((tr("tunnelPeerPersistentKeepalive"), peer.persistentKeepalive, false, false))
         }
-        if !peer.rxBytes.isEmpty {
-            rows.append((tr("tunnelPeerRxBytes"), peer.rxBytes, true, false))
-        }
-        if !peer.txBytes.isEmpty {
-            rows.append((tr("tunnelPeerTxBytes"), peer.txBytes, true, false))
-        }
-        if !peer.lastHandshakeTime.isEmpty {
-            rows.append((tr("tunnelPeerLastHandshakeTime"), peer.lastHandshakeTime, false, false))
+        if includeTransferRows {
+            if !peer.rxBytes.isEmpty {
+                rows.append((tr("tunnelPeerRxBytes"), peer.rxBytes, true, false))
+            }
+            if !peer.txBytes.isEmpty {
+                rows.append((tr("tunnelPeerTxBytes"), peer.txBytes, true, false))
+            }
+            if !peer.lastHandshakeTime.isEmpty {
+                rows.append((tr("tunnelPeerLastHandshakeTime"), peer.lastHandshakeTime, false, false))
+            }
         }
         return rows
     }
@@ -286,18 +276,32 @@ struct TunnelDetailView: View {
             title: tr("tunnelSectionTitleOnDemand"),
             systemImage: "bolt.shield"
         ) {
-            KeyValueDetailRow(
-                label: tr("tunnelOnDemandKey"),
-                value: detail.onDemandDescription,
-                showDivider: detail.onDemandSSIDDescription != nil
-            )
-            if let ssidDescription = detail.onDemandSSIDDescription {
-                KeyValueDetailRow(
-                    label: tr("tunnelOnDemandSSIDsKey"),
-                    value: ssidDescription,
-                    showDivider: false
-                )
+            HStack(alignment: .top, spacing: 24) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(tr("tunnelOnDemandKey"))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Text(detail.onDemandDescription)
+                        .font(.subheadline)
+                        .foregroundStyle(.primary)
+                        .textSelection(.enabled)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if let ssidDescription = detail.onDemandSSIDDescription {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(tr("tunnelOnDemandSSIDsKey"))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Text(ssidDescription)
+                            .font(.subheadline)
+                            .foregroundStyle(.primary)
+                            .textSelection(.enabled)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
+            .padding(.vertical, 2)
         }
     }
 }

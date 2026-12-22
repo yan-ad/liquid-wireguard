@@ -5,15 +5,17 @@
 
 package main
 
+// #include <stdint.h>
 // #include <stdlib.h>
 // #include <sys/types.h>
-// static void callLogger(void *func, void *ctx, int level, const char *msg)
+// static void callLogger(uintptr_t func, uintptr_t ctx, int level, const char *msg)
 // {
-// 	((void(*)(void *, int, const char *))func)(ctx, level, msg);
+// 	((void(*)(void *, int, const char *))func)((void *)ctx, level, msg);
 // }
 import "C"
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -21,6 +23,8 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -30,8 +34,10 @@ import (
 	"golang.zx2c4.com/wireguard/tun"
 )
 
-var loggerFunc unsafe.Pointer
-var loggerCtx unsafe.Pointer
+var (
+	loggerFunc atomic.Uintptr
+	loggerCtx  atomic.Uintptr
+)
 
 type CLogger int
 
@@ -44,11 +50,12 @@ func cstring(s string) *C.char {
 	return (*C.char)(unsafe.Pointer(b))
 }
 
-func (l CLogger) Printf(format string, args ...interface{}) {
-	if uintptr(loggerFunc) == 0 {
+func (l CLogger) Printf(format string, args ...any) {
+	fn := loggerFunc.Load()
+	if fn == 0 {
 		return
 	}
-	C.callLogger(loggerFunc, loggerCtx, C.int(l), cstring(fmt.Sprintf(format, args...)))
+	C.callLogger(C.uintptr_t(fn), C.uintptr_t(loggerCtx.Load()), C.int(l), cstring(fmt.Sprintf(format, args...)))
 }
 
 type tunnelHandle struct {
@@ -56,21 +63,21 @@ type tunnelHandle struct {
 	*device.Logger
 }
 
-var tunnelHandles = make(map[int32]tunnelHandle)
+var (
+	tunnelHandlesMu sync.Mutex
+	tunnelHandles   = make(map[int32]tunnelHandle)
+)
 
 func init() {
-	signals := make(chan os.Signal)
+	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, unix.SIGUSR2)
 	go func() {
 		buf := make([]byte, os.Getpagesize())
-		for {
-			select {
-			case <-signals:
-				n := runtime.Stack(buf, true)
-				buf[n] = 0
-				if uintptr(loggerFunc) != 0 {
-					C.callLogger(loggerFunc, loggerCtx, 0, (*C.char)(unsafe.Pointer(&buf[0])))
-				}
+		for range signals {
+			n := runtime.Stack(buf[:len(buf)-1], true)
+			buf[n] = 0
+			if fn := loggerFunc.Load(); fn != 0 {
+				C.callLogger(C.uintptr_t(fn), C.uintptr_t(loggerCtx.Load()), 0, (*C.char)(unsafe.Pointer(&buf[0])))
 			}
 		}
 	}()
@@ -78,8 +85,8 @@ func init() {
 
 //export wgSetLogger
 func wgSetLogger(context, loggerFn uintptr) {
-	loggerCtx = unsafe.Pointer(context)
-	loggerFunc = unsafe.Pointer(loggerFn)
+	loggerCtx.Store(context)
+	loggerFunc.Store(loggerFn)
 }
 
 //export wgTurnOn
@@ -100,24 +107,27 @@ func wgTurnOn(settings *C.char, tunFd int32) int32 {
 		unix.Close(dupTunFd)
 		return -1
 	}
-	tun, err := tun.CreateTUNFromFile(os.NewFile(uintptr(dupTunFd), "/dev/tun"), 0)
+	tunDev, err := tun.CreateTUNFromFile(os.NewFile(uintptr(dupTunFd), "/dev/tun"), 0)
 	if err != nil {
 		logger.Errorf("Unable to create new tun device from fd: %v", err)
 		unix.Close(dupTunFd)
 		return -1
 	}
 	logger.Verbosef("Attaching to interface")
-	dev := device.NewDevice(tun, conn.NewStdNetBind(), logger)
+	dev := device.NewDevice(tunDev, conn.NewStdNetBind(), logger)
 
 	err = dev.IpcSet(C.GoString(settings))
 	if err != nil {
 		logger.Errorf("Unable to set IPC settings: %v", err)
-		unix.Close(dupTunFd)
+		dev.Close()
 		return -1
 	}
 
 	dev.Up()
 	logger.Verbosef("Device started")
+
+	tunnelHandlesMu.Lock()
+	defer tunnelHandlesMu.Unlock()
 
 	var i int32
 	for i = 0; i < math.MaxInt32; i++ {
@@ -126,7 +136,7 @@ func wgTurnOn(settings *C.char, tunFd int32) int32 {
 		}
 	}
 	if i == math.MaxInt32 {
-		unix.Close(dupTunFd)
+		dev.Close()
 		return -1
 	}
 	tunnelHandles[i] = tunnelHandle{dev, logger}
@@ -134,25 +144,32 @@ func wgTurnOn(settings *C.char, tunFd int32) int32 {
 }
 
 //export wgTurnOff
-func wgTurnOff(tunnelHandle int32) {
-	dev, ok := tunnelHandles[tunnelHandle]
+func wgTurnOff(handle int32) {
+	tunnelHandlesMu.Lock()
+	dev, ok := tunnelHandles[handle]
+	if ok {
+		delete(tunnelHandles, handle)
+	}
+	tunnelHandlesMu.Unlock()
 	if !ok {
 		return
 	}
-	delete(tunnelHandles, tunnelHandle)
 	dev.Close()
 }
 
 //export wgSetConfig
-func wgSetConfig(tunnelHandle int32, settings *C.char) int64 {
-	dev, ok := tunnelHandles[tunnelHandle]
+func wgSetConfig(handle int32, settings *C.char) int64 {
+	tunnelHandlesMu.Lock()
+	dev, ok := tunnelHandles[handle]
+	tunnelHandlesMu.Unlock()
 	if !ok {
 		return 0
 	}
 	err := dev.IpcSet(C.GoString(settings))
 	if err != nil {
 		dev.Errorf("Unable to set IPC settings: %v", err)
-		if ipcErr, ok := err.(*device.IPCError); ok {
+		var ipcErr *device.IPCError
+		if errors.As(err, &ipcErr) {
 			return ipcErr.ErrorCode()
 		}
 		return -1
@@ -161,12 +178,14 @@ func wgSetConfig(tunnelHandle int32, settings *C.char) int64 {
 }
 
 //export wgGetConfig
-func wgGetConfig(tunnelHandle int32) *C.char {
-	device, ok := tunnelHandles[tunnelHandle]
+func wgGetConfig(handle int32) *C.char {
+	tunnelHandlesMu.Lock()
+	dev, ok := tunnelHandles[handle]
+	tunnelHandlesMu.Unlock()
 	if !ok {
 		return nil
 	}
-	settings, err := device.IpcGet()
+	settings, err := dev.IpcGet()
 	if err != nil {
 		return nil
 	}
@@ -174,13 +193,15 @@ func wgGetConfig(tunnelHandle int32) *C.char {
 }
 
 //export wgBumpSockets
-func wgBumpSockets(tunnelHandle int32) {
-	dev, ok := tunnelHandles[tunnelHandle]
+func wgBumpSockets(handle int32) {
+	tunnelHandlesMu.Lock()
+	dev, ok := tunnelHandles[handle]
+	tunnelHandlesMu.Unlock()
 	if !ok {
 		return
 	}
 	go func() {
-		for i := 0; i < 10; i++ {
+		for i := range 10 {
 			err := dev.BindUpdate()
 			if err == nil {
 				dev.SendKeepalivesToPeersWithCurrentKeypair()
@@ -194,8 +215,10 @@ func wgBumpSockets(tunnelHandle int32) {
 }
 
 //export wgDisableSomeRoamingForBrokenMobileSemantics
-func wgDisableSomeRoamingForBrokenMobileSemantics(tunnelHandle int32) {
-	dev, ok := tunnelHandles[tunnelHandle]
+func wgDisableSomeRoamingForBrokenMobileSemantics(handle int32) {
+	tunnelHandlesMu.Lock()
+	dev, ok := tunnelHandles[handle]
+	tunnelHandlesMu.Unlock()
 	if !ok {
 		return
 	}

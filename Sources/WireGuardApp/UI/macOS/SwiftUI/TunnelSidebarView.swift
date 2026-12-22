@@ -16,90 +16,46 @@ struct TunnelSidebarView: View {
             } else {
                 Section(tr("macTunnelsMenuTitle")) {
                     ForEach(appModel.filteredTunnels) { snapshot in
-                        TunnelSidebarRow(snapshot: snapshot)
-                            .tag(snapshot.id)
-                            .simultaneousGesture(
-                                TapGesture(count: 2).onEnded {
-                                    if let tunnel = appModel.tunnel(for: snapshot.id),
-                                       tunnel.isTunnelAvailableToUser {
-                                        appModel.toggleTunnel(tunnel)
-                                    }
+                        TunnelSidebarRow(
+                            snapshot: snapshot,
+                            onToggle: {
+                                if let tunnel = appModel.tunnel(for: snapshot.id),
+                                   tunnel.isTunnelAvailableToUser {
+                                    appModel.toggleTunnel(tunnel)
                                 }
-                            )
-                            .contextMenu {
-                                rowContextMenu(for: snapshot)
                             }
+                        )
+                        .tag(snapshot.id)
+                        .simultaneousGesture(
+                            TapGesture(count: 2).onEnded {
+                                if let tunnel = appModel.tunnel(for: snapshot.id),
+                                   tunnel.isTunnelAvailableToUser {
+                                    appModel.toggleTunnel(tunnel)
+                                }
+                            }
+                        )
+                        .contextMenu {
+                            rowContextMenu(for: snapshot)
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            if let tunnel = appModel.tunnel(for: snapshot.id) {
+                                Button(role: .destructive) {
+                                    appModel.requestDeleteTunnel(tunnel)
+                                } label: {
+                                    Label(tr("tunnelsListSwipeDeleteButtonTitle"), systemImage: "trash")
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
         .listStyle(.sidebar)
         .scrollEdgeEffectStyle(.soft, for: .all)
-        .navigationSplitViewColumnWidth(min: 210, ideal: 240, max: 320)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            sidebarFooterBar
-        }
+        .navigationSplitViewColumnWidth(min: 230, ideal: 260, max: 340)
+        .toolbar(removing: .sidebarToggle)
         .onDeleteCommand {
             appModel.requestDeleteSelectedTunnels()
-        }
-    }
-
-    @ViewBuilder
-    private var sidebarFooterBar: some View {
-        GlassEffectContainer(spacing: 8) {
-            HStack(spacing: 6) {
-                Menu {
-                    Button {
-                        appModel.beginAddEmptyTunnel()
-                    } label: {
-                        Label(tr("macMenuAddEmptyTunnel"), systemImage: "doc.badge.plus")
-                    }
-                    Button {
-                        appModel.presentImportPanel()
-                    } label: {
-                        Label(tr("macMenuImportTunnels"), systemImage: "square.and.arrow.down")
-                    }
-                } label: {
-                    Image(systemName: "plus")
-                        .frame(width: 24, height: 22)
-                }
-                .menuIndicator(.hidden)
-                .buttonStyle(.glass)
-                .help(tr("addTunnelMenuHeader"))
-
-                Button {
-                    appModel.requestDeleteSelectedTunnels()
-                } label: {
-                    Image(systemName: "minus")
-                        .frame(width: 24, height: 22)
-                }
-                .buttonStyle(.glass)
-                .disabled(appModel.selectedTunnelIDs.isEmpty)
-                .help(tr("macMenuDeleteSelected"))
-
-                Spacer(minLength: 4)
-
-                Menu {
-                    Button {
-                        appModel.showLogViewer()
-                    } label: {
-                        Label(tr("macMenuViewLog"), systemImage: "text.alignleft")
-                    }
-                    Button {
-                        appModel.presentExportZipPanel()
-                    } label: {
-                        Label(tr("macMenuExportTunnels"), systemImage: "archivebox")
-                    }
-                    .disabled(appModel.tunnels.isEmpty)
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .frame(width: 24, height: 22)
-                }
-                .menuIndicator(.hidden)
-                .buttonStyle(.glass)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
         }
     }
 
@@ -107,22 +63,31 @@ struct TunnelSidebarView: View {
     private func rowContextMenu(for snapshot: TunnelRowSnapshot) -> some View {
         if let tunnel = appModel.tunnel(for: snapshot.id) {
             if snapshot.isTunnelAvailableToUser {
-                Button(snapshot.localizedToggleActionTitle) {
+                Button {
                     appModel.toggleTunnel(tunnel)
+                } label: {
+                    Label(
+                        snapshot.localizedToggleActionTitle,
+                        systemImage: snapshot.isSwitchOn ? "stop.circle" : "play.circle"
+                    )
                 }
                 .disabled(!snapshot.canToggle)
 
                 Divider()
 
-                Button(tr("macMenuEditTunnel")) {
+                Button {
                     appModel.beginEditTunnel(tunnel)
+                } label: {
+                    Label(tr("macMenuEditTunnel"), systemImage: "pencil")
                 }
+
+                Divider()
             }
 
             Button(role: .destructive) {
                 appModel.requestDeleteTunnel(tunnel)
             } label: {
-                Text(tr("deleteTunnelConfirmationAlertButtonTitle"))
+                Label(tr("deleteTunnelConfirmationAlertButtonTitle"), systemImage: "trash")
             }
         }
     }
@@ -130,6 +95,14 @@ struct TunnelSidebarView: View {
 
 private struct TunnelSidebarRow: View {
     let snapshot: TunnelRowSnapshot
+    let onToggle: () -> Void
+
+    private var subtitleText: String {
+        if !snapshot.addressesSummary.isEmpty {
+            return snapshot.addressesSummary
+        }
+        return "—"
+    }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -146,22 +119,34 @@ private struct TunnelSidebarRow: View {
                     .font(.body.weight(snapshot.status == .active ? .semibold : .regular))
                     .lineLimit(1)
 
-                if snapshot.isActivateOnDemandEnabled {
-                    Text(tr("tunnelListCaptionOnDemand"))
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
-                } else if snapshot.status == .active {
-                    Text(tr("tunnelStatusActive"))
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.green)
-                } else if !snapshot.isTunnelAvailableToUser {
-                    Image(systemName: "lock.fill")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
+                Text(subtitleText)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
 
-            Spacer(minLength: 0)
+            Spacer(minLength: 6)
+
+            if snapshot.isTunnelAvailableToUser {
+                Toggle("", isOn: Binding(
+                    get: { snapshot.isSwitchOn },
+                    set: { newValue in
+                        if newValue != snapshot.isSwitchOn {
+                            onToggle()
+                        }
+                    }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .disabled(!snapshot.canToggle)
+                .help(snapshot.localizedToggleActionTitle)
+            } else {
+                Image(systemName: "lock.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(.vertical, 3)
         .contentShape(Rectangle())

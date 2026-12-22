@@ -8,6 +8,7 @@ import SwiftUI
 struct WireGuardMacApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var appModel = WireGuardAppModel.shared
+    @State private var isMenuBarExtraInserted = true
 
     var body: some Scene {
         Window(tr("macWindowTitleManageTunnels"), id: WireGuardWindowID.manageTunnels) {
@@ -20,13 +21,10 @@ struct WireGuardMacApp: App {
             WireGuardCommands(appModel: appModel)
         }
 
-        MenuBarExtra {
+        MenuBarExtra(isInserted: $isMenuBarExtraInserted) {
             MenuBarPopoverView(appModel: appModel)
         } label: {
-            MenuBarStatusIcon(
-                assetName: appModel.menuBarIconName,
-                fallbackSymbol: appModel.menuBarSymbolName
-            )
+            Image(nsImage: appModel.menuBarNSImage)
         }
         .menuBarExtraStyle(.window)
     }
@@ -44,21 +42,7 @@ private struct MainWindowHostView: View {
                 appDelegate.openManageTunnelsWindow = {
                     openWindow(id: WireGuardWindowID.manageTunnels)
                 }
+                appDelegate.bringManageTunnelsWindowToFront()
             }
-    }
-}
-
-private struct MenuBarStatusIcon: View {
-    let assetName: String
-    let fallbackSymbol: String
-
-    var body: some View {
-        if let nsImage = NSImage(named: assetName) {
-            Image(nsImage: nsImage)
-                .renderingMode(.template)
-        } else {
-            Image(systemName: fallbackSymbol)
-                .symbolRenderingMode(.hierarchical)
-        }
     }
 }

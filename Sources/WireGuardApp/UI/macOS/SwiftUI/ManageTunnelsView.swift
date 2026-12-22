@@ -8,20 +8,32 @@ struct ManageTunnelsView: View {
 
     @State private var isDropTargeted = false
 
+    private var toolbarTitle: String {
+        if let selected = appModel.singleSelectedSnapshot {
+            return selected.name
+        }
+        return tr("macWindowTitleManageTunnels")
+    }
+
+    private var canEditSelectedTunnel: Bool {
+        appModel.singleSelectedSnapshot?.isTunnelAvailableToUser ?? false
+    }
+
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: .constant(.all)) {
             TunnelSidebarView(appModel: appModel)
         } detail: {
             detailContent
         }
-        .navigationTitle(tr("macWindowTitleManageTunnels"))
+        .navigationTitle(toolbarTitle)
+        .toolbar(removing: .title)
         .searchable(
             text: $appModel.searchText,
             placement: .sidebar,
             prompt: tr("macTunnelsMenuTitle")
         )
         .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
+            ToolbarItem(placement: .navigation) {
                 Menu {
                     Button {
                         appModel.beginAddEmptyTunnel()
@@ -37,6 +49,26 @@ struct ManageTunnelsView: View {
                     Label(tr("tunnelsListCenteredAddTunnelButtonTitle"), systemImage: "plus")
                 }
                 .help(tr("addTunnelMenuHeader"))
+            }
+
+            ToolbarItem(placement: .principal) {
+                Text(toolbarTitle)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .contentTransition(.interpolate)
+                    .animation(.smooth(duration: 0.2), value: toolbarTitle)
+            }
+            .sharedBackgroundVisibility(.hidden)
+
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    appModel.beginEditSelectedTunnel()
+                } label: {
+                    Label(tr("macButtonEdit"), systemImage: "pencil")
+                }
+                .disabled(!canEditSelectedTunnel)
+                .help(tr("macToolTipEditTunnel"))
 
                 Button {
                     appModel.showLogViewer()
@@ -48,7 +80,7 @@ struct ManageTunnelsView: View {
                 Button {
                     appModel.presentExportZipPanel()
                 } label: {
-                    Label(tr("macMenuExportTunnels"), systemImage: "archivebox")
+                    Label(tr("macMenuExportTunnels"), systemImage: "square.and.arrow.up")
                 }
                 .disabled(appModel.tunnels.isEmpty)
                 .help(tr("macMenuExportTunnels"))
